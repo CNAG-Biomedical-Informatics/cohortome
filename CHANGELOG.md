@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Improve clinical dashboards, cohort selection previews and responsiveness.
+- Add Keycloak sign-in for Web deployments, with permissions managed in COHORTome.
+- Refine Admin panels and show the deployment's authentication mode.
+
 ## 0.1.2 - 2026-11-13
 
 - Add clinical filters and a shared patient scope across Dashboard and new chats.

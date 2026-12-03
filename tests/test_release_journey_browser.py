@@ -17,6 +17,7 @@ def desktop_page(tmp_path):
     root = Path(__file__).resolve().parents[1]
     env = {k: v for k, v in os.environ.items() if not k.startswith(('COHORTOME_', 'LM_STUDIO_'))}
     env['PYTHONPATH'] = os.pathsep.join([str(root / '.deps'), str(root)])
+    env['LM_STUDIO_ENABLED'] = 'false'
     with (tmp_path / 'server.log').open('w') as log:
         child = subprocess.Popen([sys.executable, str(root / 'desktop/server.py'),
                                   '--runtime-dir', str(tmp_path / 'runtime')], cwd=root, env=env,
@@ -31,8 +32,25 @@ def desktop_page(tmp_path):
                 page = browser.new_page(base_url=f'{origin.scheme}://{origin.netloc}',
                                         viewport={'width': 1440, 'height': 960}, accept_downloads=True)
                 page.set_default_timeout(15000)
+                plotly = root / 'node_modules/plotly.js-dist-min/plotly.min.js'
+                if plotly.exists():
+                    page.route('https://cdn.plot.ly/**', lambda route: route.fulfill(
+                        path=str(plotly), content_type='application/javascript'))
                 page.goto(url)
                 expect(page.locator('[data-open-demo]')).to_be_visible(timeout=30000)
+                def restart_desktop():
+                    nonlocal child
+                    child.stdin.close()
+                    child.wait(timeout=15)
+                    child = subprocess.Popen([sys.executable, str(root / 'desktop/server.py'),
+                                              '--runtime-dir', str(tmp_path / 'runtime')], cwd=root, env=env,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True)
+                    restarted = queue.Queue()
+                    threading.Thread(target=lambda: restarted.put(child.stdout.readline()), daemon=True).start()
+                    new_url = json.loads(restarted.get(timeout=40))['url']
+                    page.goto(new_url, wait_until='networkidle')
+                    return new_url
+                page.restart_desktop = restart_desktop
                 yield page
                 browser.close()
         finally:

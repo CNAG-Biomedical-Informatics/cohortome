@@ -8,6 +8,8 @@ function UserCard({ user }) {
     role: user.role || 'user',
     groups: (user.groups || []).join(', '),
     enabled: user.enabled !== false,
+    external_issuer: user.external_issuer || '',
+    external_subject: user.external_subject || '',
   });
   const [draft, setDraft] = useState(values);
   const password = useRef(null);
@@ -71,6 +73,12 @@ function UserCard({ user }) {
             </label>
           </div>
         </div>
+        <details className="admin-identity-fields">
+          <summary>Institutional identity (OIDC)</summary>
+          <p className="section-note">Link the provider's issuer and user ID. Email alone does not grant access.</p>
+          <label>OIDC issuer<input type="url" {...field('external_issuer')} placeholder="https://identity.example.org/realms/research" /></label>
+          <label>OIDC subject<input type="text" {...field('external_subject')} placeholder="Keycloak user ID" /></label>
+        </details>
         <div className="query-row" style={{ marginTop: 12 }}>
           <label className="dataset-picker-check">
             <input
@@ -94,8 +102,9 @@ function UserCard({ user }) {
             data-auth-user={user.username}
             placeholder="New password"
             autoComplete="new-password"
+            disabled={(user.auth_source || 'local') !== 'local'}
           />
-          <button type="button" className="query-chip" {...action('reset-password')}>
+          <button type="button" className="query-chip" disabled={(user.auth_source || 'local') !== 'local'} {...action('reset-password')}>
             Reset password
           </button>
           <button type="button" className="query-chip danger-btn" {...action('delete')}>
@@ -109,13 +118,19 @@ function UserCard({ user }) {
 export function createUsersAdminView(host) {
   const root = createRoot(host);
   return {
-    render(users = [], message = 'No users configured.') {
+    render(users = [], message = 'No users configured.', mode = null) {
       root.render(
-        users.length ? (
+        <>
+        {mode !== null && <div className="admin-deployment-status">
+          <div><span className="admin-field-caption">Sign-in method</span><strong>{({ local: 'Internal accounts', oidc: 'Institutional sign-in (OIDC)', none: 'No sign-in required' })[mode] || 'Unknown'}</strong></div>
+          <span>Deployment setting · read-only</span>
+        </div>}
+        {users.length ? (
           users.map((user) => <UserCard key={user.username} user={user} />)
         ) : (
           <div className="empty">{message}</div>
-        ),
+        )}
+        </>,
       );
     },
   };

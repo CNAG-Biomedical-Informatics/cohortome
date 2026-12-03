@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {createCohortScopeUi} from '../static/js/cohort_scope.js';
+
+globalThis.window = new EventTarget();
+const scope = createCohortScopeUi({state:{currentDatasetScopeId:'demo'}});
+const notifications = [];
+scope.subscribe((_, reason) => notifications.push(reason));
+scope.setValidation('clinical', '');
+scope.setValidation('clinical', '');
+assert.deepEqual(notifications, []);
+scope.patch({fingerprint:'catalogue-version', clinical_labels:[]});
+assert.deepEqual(notifications, ['metadata']);
+assert.equal(scope.isDirty(), false);
+scope.patch({diseases:['Example']});
+assert.equal(notifications.at(-1), 'draft');
+assert.equal(scope.isDirty(), true);
+scope.setValidation('clinical', 'Incomplete range');
+assert.equal(scope.getSnapshot().canApply, false);
+scope.setValidation('clinical', '');
+assert.equal(scope.getSnapshot().canApply, true);
+const count = notifications.length;
+scope.setValidation('clinical', '');
+assert.equal(notifications.length, count);
+console.log('Shared scope notification checks passed.');

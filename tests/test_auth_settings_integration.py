@@ -425,7 +425,7 @@ def test_password_reset_request_is_non_enumerating_and_confirms_once(monkeypatch
     assert reused.status_code == 400
 
 
-def test_oidc_login_maps_verified_email_to_local_user(monkeypatch, tmp_path):
+def test_oidc_login_maps_explicit_identity_to_local_user(monkeypatch, tmp_path):
     isolate_auth_store(monkeypatch, tmp_path)
     monkeypatch.setenv("COHORTOME_AUTH_MODE", "oidc")
     monkeypatch.setenv("COHORTOME_OIDC_PROVIDER_NAME", "Dex")
@@ -443,18 +443,23 @@ def test_oidc_login_maps_verified_email_to_local_user(monkeypatch, tmp_path):
                     "role": "admin",
                     "display_name": "Manuel Rueda",
                     "email": "manuel.rueda@cnag.eu",
+                    "external_issuer": "http://127.0.0.1:5556/dex",
+                    "external_subject": "cohortome-dev-mrueda",
                     "groups": ["cnag"],
                 }
             ]
         ),
     )
 
-    def fake_oidc_authorization_url(state, nonce):
+    def fake_oidc_authorization_url(state, nonce, verifier):
+        assert len(verifier) >= 43
         return f"https://dex.example.test/auth?state={state}&nonce={nonce}"
 
-    def fake_oidc_userinfo_from_code(code):
+    def fake_oidc_userinfo_from_code(code, nonce, verifier):
         assert code == "valid-code"
         return {
+            "iss": "http://127.0.0.1:5556/dex",
+            "exp": __import__('time').time() + 300,
             "sub": "cohortome-dev-mrueda",
             "email": "manuel.rueda@cnag.eu",
             "email_verified": True,
@@ -504,12 +509,12 @@ def test_oidc_callback_rejects_unmapped_user(monkeypatch, tmp_path):
     monkeypatch.setattr(
         routes_module,
         "oidc_authorization_url",
-        lambda state, nonce: f"https://dex.example.test/auth?state={state}&nonce={nonce}",
+        lambda state, nonce, verifier: f"https://dex.example.test/auth?state={state}&nonce={nonce}",
     )
     monkeypatch.setattr(
         routes_module,
         "oidc_userinfo_from_code",
-        lambda code: {"sub": "unknown", "email": "unknown@example.org", "email_verified": True},
+        lambda code, nonce, verifier: {"iss": "http://127.0.0.1:5556/dex", "sub": "unknown", "email": "unknown@example.org", "email_verified": True},
     )
     client = TestClient(app)
 

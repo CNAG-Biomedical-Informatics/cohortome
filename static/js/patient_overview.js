@@ -137,7 +137,6 @@ export function createPatientOverview({state, navigation, escapeHtml: esc, scope
   }
   function searchPatients(changePage = false) {
     previewLabel = '';
-    if (!scopeUi.isDirty()) matchCount = '';
     saveStatus = '';
     clearTimeout(timer); controller?.abort(); generation++; loading = false;
     if (!changePage) { pages = [{}]; pageIndex = 0; }
@@ -195,7 +194,11 @@ export function createPatientOverview({state, navigation, escapeHtml: esc, scope
       if (isCurrent()) saveStatus = error.message || 'Unable to save cohort.';
     } finally { saving = false; render(); }
   }
-  window.addEventListener('cohortome:workspace-changing', reset);
+  window.addEventListener('cohortome:workspace-changing', () => {
+    clearTimeout(timer); controller?.abort(); generation++; loadedScope = null; loading = false;
+    render();
+  });
+  window.addEventListener('cohortome:workspace-committed', reset);
   render();
   return {refresh};
 }

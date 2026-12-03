@@ -21,6 +21,8 @@ dependencies = [
   "pydantic>=2.10,<2.11",
   "jsonschema>=4.18,<5",
   "httpx>=0.28,<0.29",
+  "Authlib==1.9.9",
+  "joserfc==1.8.0",
   "duckdb>=1.5,<1.6",
   "numpy>=1.26,<3",
   "pandas>=2.2,<3",

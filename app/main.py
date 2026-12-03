@@ -95,7 +95,8 @@ app = FastAPI(
     version="0.1.2",
     openapi_tags=OPENAPI_TAGS,
 )
-app.add_middleware(SessionMiddleware, secret_key=_session_secret())
+app.add_middleware(SessionMiddleware, secret_key=_session_secret(),
+                   https_only=app_env('COHORTOME_PUBLIC_BASE_URL', '').startswith('https://'))
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 

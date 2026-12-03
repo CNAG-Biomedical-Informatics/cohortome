@@ -29,10 +29,12 @@ export function createCohortScopeUi({state, renderGlobalContext = () => {}}) {
     for (const listener of listeners) listener(snapshot, reason);
   }
   function patch(changes) {
-    draft = {...draft, ...copy(changes)}; revision++; error = ''; errorStatus = 0; notify('draft');
+    const previous = cohortDraftKey(draft);
+    draft = {...draft, ...copy(changes)}; revision++; error = ''; errorStatus = 0;
+    notify(previous === cohortDraftKey(draft) ? 'metadata' : 'draft');
   }
   function setValidation(owner, message = '') {
-    if (validation.get(owner) === message) return;
+    if ((validation.get(owner) || '') === message) return;
     if (message) validation.set(owner, message); else validation.delete(owner);
     notify('validation');
   }

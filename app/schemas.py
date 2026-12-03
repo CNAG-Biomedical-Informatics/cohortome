@@ -286,6 +286,7 @@ class LoginRequest(BaseModel):
 
 
 class AuthUserCreateRequest(BaseModel):
+    auth_source: Literal['local', 'oidc'] = 'local'
     username: str = Field(default="", description="Unique local username.")
     password: str = Field(default="", description="Initial local password.")
     display_name: str = Field(default="", description="User-facing display name.")
@@ -296,6 +297,8 @@ class AuthUserCreateRequest(BaseModel):
 
 
 class AuthUserUpdateRequest(BaseModel):
+    external_issuer: str | None = Field(default=None, max_length=2000, description="OIDC issuer for an explicitly linked identity.")
+    external_subject: str | None = Field(default=None, max_length=1000, description="OIDC subject (Keycloak user ID), not username/email.")
     display_name: str | None = Field(default=None, description="Updated display name.")
     email: str | None = Field(default=None, description="Updated email address used for self-service password reset.")
     role: str | None = Field(default=None, description="Updated application role.")

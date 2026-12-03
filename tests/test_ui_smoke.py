@@ -3606,6 +3606,13 @@ def _clinical_filter_panel(page):
                                'next':{'offset':offset + 1} if offset + 1 < len(rows) else None})
     page.route('**/patient-overview/search?*', patient_request)
     page.route('**/patient-overview/selection?*', patient_request)
+    def preview_request(route):
+        body = route.request.post_data_json
+        rows = [p for p in patients if not body.get('q') or body['q'] in p['patient_id']]
+        if body.get('clinical_filters'):
+            rows = rows[:2]
+        route.fulfill(json={'matches': rows, 'total': len(rows), 'next': None})
+    page.route('**/cohort-builder/preview?*', preview_request)
     page.route('**/patient-overview/sample-origins?*', lambda route: route.fulfill(json=[]))
     page.route('**/cohorts/diseases?*', lambda route: route.fulfill(json=[]))
     page.route('**/patient-overview/coverage?*', lambda route: route.fulfill(json={'patients':patients, 'warnings':[]}))
@@ -3621,7 +3628,8 @@ def _clinical_filter_panel(page):
     page.locator('#dashboardTabBtn').click()
     page.locator('#dashboardPatientsBtn').click()
     panel = page.locator('#dashboardPatientsPanel')
-    playwright.expect(panel.locator('#patientSaveCohort')).to_contain_text('Save 3 patients as cohort')
+    playwright.expect(panel.locator('#patientMatchCount')).to_contain_text('3 of 3 patients in scope')
+    playwright.expect(panel.locator('#patientSaveCohort')).to_be_enabled()
     return panel
 
 
@@ -6500,6 +6508,24 @@ def test_local_auth_gates_dataset_loading_to_admin(page_auth) -> None:
     page_auth.locator("#heroLogoutBtn").click()
     expect(page_auth.locator("#authGate")).to_be_visible()
     expect(page_auth.locator("#appShell")).to_be_hidden()
+
+
+def test_admin_sign_in_summary_is_read_only(page_auth) -> None:
+    expect = playwright.expect
+    page_auth.locator('#authUsername').fill('admin')
+    page_auth.locator('#authPassword').fill('secret')
+    page_auth.locator('#authLoginBtn').click()
+    expect(page_auth.locator('#appShell')).to_be_visible()
+    page_auth.wait_for_load_state('networkidle')
+    if not page_auth.locator('#adminTabBtn').is_visible():
+        page_auth.locator('#accountMenuButton').click()
+    page_auth.locator('#adminTabBtn').click()
+    page_auth.locator('#usersTabBtn').click()
+    status = page_auth.locator('.admin-deployment-status')
+    expect(status).to_contain_text('Internal accounts')
+    expect(status).to_contain_text('read-only')
+    expect(status.locator('input, select, button')).to_have_count(0)
+    expect(page_auth.locator('#userCreateUsername')).to_be_visible()
 
 
 def test_admin_can_manage_model_providers_in_app(page_auth) -> None:

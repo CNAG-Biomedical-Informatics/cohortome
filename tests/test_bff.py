@@ -21,6 +21,38 @@ def test_snapshot_visit_id_in_info():
     ) == "visit_1_week_2"
 
 
+def test_scoped_summary_builds_only_selected_visits(tmp_path, monkeypatch):
+    import app.bff as bff
+    write_json(tmp_path, 'records.json', [
+        {'id': 'P1:V1', 'sex': 'female'},
+        {'id': 'P2:V1', 'sex': 'male'},
+        {'id': 'P1:V2', 'sex': 'female'},
+    ])
+    full = dashboard_summary(str(tmp_path))
+    built = []
+    original = bff.build_visit_context
+
+    def tracked(path, index, record, patient_id):
+        built.append(patient_id)
+        return original(path, index, record, patient_id)
+
+    monkeypatch.setattr(bff, 'build_visit_context', tracked)
+    scoped = dashboard_summary(str(tmp_path), patient_ids=['P1', 'missing', 'P1'])
+    assert built == ['P1', 'P1']
+    assert scoped['workspace_patient_count'] == 2
+    assert scoped['totals']['patients'] == 1
+    assert scoped['totals']['visits'] == 2
+    assert scoped['sex_counts'] == {'female': 1}
+    for key in ('patients', 'timelines'):
+        assert scoped[key] == [row for row in full[key] if row['patient_id'] == 'P1']
+    built.clear()
+    empty = dashboard_summary(str(tmp_path), patient_ids=[])
+    assert built == []
+    assert empty['workspace_patient_count'] == 2
+    assert empty['totals']['patients'] == 0
+    assert empty['timelines'] == []
+
+
 def test_default_branding_uses_cohortome_and_keeps_instance_override(monkeypatch):
     monkeypatch.delenv("COHORTOME_BRAND_NAME", raising=False)
     monkeypatch.delenv("COHORTOME_BRAND_LOGO_ALT", raising=False)

@@ -537,9 +537,13 @@ def _pick_patient_field(current: Optional[str], candidate: Optional[Any]) -> Opt
 
 
 def group_patients(data_dir: Path) -> Dict[str, PatientBundle]:
+    return _group_patient_records(read_bff_records(data_dir))
+
+
+def _group_patient_records(records: Iterable[Tuple[Path, int, Dict[str, Any]]]) -> Dict[str, PatientBundle]:
     bundles: Dict[str, PatientBundle] = {}
 
-    for path, index, record in read_bff_records(data_dir):
+    for path, index, record in records:
         patient_id = extract_patient_id(record)
         if patient_id is None:
             continue
@@ -789,11 +793,21 @@ def medication_counts_local(bundles: Dict[str, PatientBundle]) -> List[Dict[str,
 
 def dashboard_summary(data_dir: str, patient_ids: List[str] | None = None) -> Dict[str, Any]:
     resolved_dir = ensure_data_dir(data_dir)
-    bundles = group_patients(resolved_dir)
-    workspace_count = len(bundles)
-    if patient_ids is not None:
-        selected = set(patient_ids)
-        bundles = {key: value for key, value in bundles.items() if key in selected}
+    selected = None if patient_ids is None else set(patient_ids)
+    workspace_ids = set()
+
+    def selected_records():
+        # Count every clinical patient, but build expensive visit/evidence
+        # objects only for the selection. Empty remains an empty scope.
+        for path, index, record in read_bff_records(resolved_dir):
+            patient_id = extract_patient_id(record)
+            if patient_id is not None:
+                workspace_ids.add(patient_id)
+                if selected is None or patient_id in selected:
+                    yield path, index, record
+
+    bundles = _group_patient_records(selected_records())
+    workspace_count = len(workspace_ids)
     summaries = sorted((bundle.summary for bundle in bundles.values()), key=lambda item: item.patient_id)
     meds = medication_counts_local(bundles)[:8]
     diseases = disease_counts_local(bundles)[:8]

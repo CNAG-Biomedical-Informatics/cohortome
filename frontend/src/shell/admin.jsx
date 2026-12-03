@@ -3,15 +3,13 @@ import React from 'react';
 export function UsersShell({ actions }) {
   return (
     <section id="usersTab" className="tab-panel">
-      <div className="controls">
-        <label>Users</label>
-        <div className="section-note">
-          Create local users and manage application role, groups, password, and sign-in status.
-          External identity providers can be added later without changing dataset authorization
-          rules.
-        </div>
+      <div className="controls admin-panel">
+        <header className="admin-panel-heading">
+          <h3>Users</h3>
+          <p>Manage accounts, roles and groups. Dataset access stays within COHORTome.</p>
+        </header>
         <div id="usersCreateCard" className="dataset-picker-card"></div>
-        <div id="usersStatus" className="query-status">
+        <div id="usersStatus" className="query-status" role="status" aria-live="polite">
           Loading users...
         </div>
         <div id="usersList" onClick={actions.usersListClick} className="analysis-session-list">
@@ -25,14 +23,13 @@ export function UsersShell({ actions }) {
 export function ModelsShell({ actions }) {
   return (
     <section id="modelsTab" className="tab-panel">
-      <div className="controls">
-        <label>Model Administration</label>
-        <div className="section-note">
-          Manage approved OpenAI-compatible LLM endpoints. Users select a provider in Settings;
-          dataset classification and provider boundary still control what model context is allowed.
-        </div>
+      <div className="controls admin-panel">
+        <header className="admin-panel-heading">
+          <h3>Model providers</h3>
+          <p>Configure approved endpoints. Dataset policies control what can be sent.</p>
+        </header>
         <div id="modelsCreateCard" className="dataset-picker-card"></div>
-        <div id="modelsStatus" className="query-status">
+        <div id="modelsStatus" className="query-status" role="status" aria-live="polite">
           Loading model providers...
         </div>
         <div id="modelsList" onClick={actions.modelsListClick} className="dataset-picker-list">

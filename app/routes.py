@@ -8,6 +8,7 @@ from app.chat_folders import router as chat_folders_router
 import os
 import re
 import secrets
+import time
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any, Dict, List
@@ -30,6 +31,8 @@ from app.auth import (
     local_users,
     oidc_authorization_url,
     oidc_configured,
+    oidc_issuer,
+    oidc_client_id,
     oidc_provider_name,
     oidc_userinfo_from_code,
     password_reset_enabled,
@@ -1243,6 +1246,7 @@ def login_local(request: Request, payload: LoginRequest) -> Dict:
     user = authenticate_local_user(payload.username, payload.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid username or password.")
+    request.session.clear()
     request.session["username"] = user["username"]
     request.session["role"] = user["role"]
     request.session["display_name"] = user["display_name"]
@@ -1289,29 +1293,42 @@ def login_oidc(request: Request) -> RedirectResponse:
         raise HTTPException(status_code=500, detail="OIDC is not fully configured.")
     state = os.urandom(24).hex()
     nonce = os.urandom(24).hex()
+    verifier = secrets.token_urlsafe(48)
+    request.session.clear()
     request.session["oidc_state"] = state
     request.session["oidc_nonce"] = nonce
+    request.session['oidc_verifier'] = verifier
+    request.session['oidc_started'] = time.time()
+    request.session['oidc_login_issuer'] = oidc_issuer()
+    request.session['oidc_login_client'] = oidc_client_id()
     try:
-        url = oidc_authorization_url(state, nonce)
-    except ValueError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        url = oidc_authorization_url(state, nonce, verifier)
+    except Exception:
+        request.session.clear()
+        raise HTTPException(status_code=503, detail='Sign-in provider is unavailable or misconfigured. Contact your administrator.') from None
     return RedirectResponse(url=url, status_code=303)
 
 
 def oidc_callback(request: Request, code: str = "", state: str = "", error: str = "") -> RedirectResponse:
     if auth_mode() != "oidc":
         raise HTTPException(status_code=404, detail="OIDC authentication is not enabled.")
+    transaction = dict(request.session)
+    request.session.clear()
     if error:
-        raise HTTPException(status_code=400, detail=f"OIDC provider returned an error: {error}")
-    expected_state = str(request.session.get("oidc_state") or "")
+        raise HTTPException(status_code=400, detail='Sign-in was not completed. Please sign in again.')
+    expected_state = str(transaction.get("oidc_state") or "")
     if not expected_state or not state or not secrets.compare_digest(expected_state, state):
         raise HTTPException(status_code=400, detail="Invalid OIDC login state.")
     if not code:
         raise HTTPException(status_code=400, detail="Missing OIDC authorization code.")
+    if (not 0 <= time.time() - float(transaction.get('oidc_started') or 0) <= 600
+            or transaction.get('oidc_login_issuer') != oidc_issuer()
+            or transaction.get('oidc_login_client') != oidc_client_id()):
+        raise HTTPException(status_code=400, detail='Sign-in expired or configuration changed. Please sign in again.')
     try:
-        claims = oidc_userinfo_from_code(code)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        claims = oidc_userinfo_from_code(code, transaction.get('oidc_nonce', ''), transaction.get('oidc_verifier', ''))
+    except Exception:
+        raise HTTPException(status_code=400, detail='Sign-in could not be verified. Please sign in again.') from None
     user = find_oidc_user(claims)
     if not user or not bool(user.get("enabled", True)):
         raise HTTPException(status_code=403, detail="OIDC user is not authorized for this COHORTome deployment.")
@@ -1322,6 +1339,10 @@ def oidc_callback(request: Request, code: str = "", state: str = "", error: str 
     request.session["display_name"] = user["display_name"]
     request.session["groups"] = list(user.get("groups") or [])
     request.session["login_method"] = "oidc"
+    request.session['oidc_issuer'] = claims['iss']
+    request.session['oidc_subject'] = claims['sub']
+    request.session['oidc_client_id'] = oidc_client_id()
+    request.session['auth_expires_at'] = min(float(claims['exp']), time.time() + 3600)
     return RedirectResponse(url="/", status_code=303)
 
 
@@ -1373,6 +1394,7 @@ def create_auth_user(request: AuthUserCreateRequest, raw_request: Request) -> Di
     try:
         user = create_local_user(
             username=request.username,
+            auth_source=request.auth_source,
             password=request.password,
             display_name=request.display_name,
             email=request.email,
@@ -1400,6 +1422,10 @@ def update_auth_user(username: str, request: AuthUserUpdateRequest, raw_request:
     actor_username = str((actor or {}).get("username") or "").strip()
     target_username = str(username or "").strip()
     if actor_username and actor_username == target_username:
+        if actor.get('login_method') == 'oidc' and (
+                request.external_issuer is not None and request.external_issuer != raw_request.session.get('oidc_issuer')
+                or request.external_subject is not None and request.external_subject != raw_request.session.get('oidc_subject')):
+            raise HTTPException(status_code=400, detail='Another administrator must change the identity you are currently signed in with.')
         if request.enabled is False:
             raise HTTPException(status_code=400, detail="You cannot disable the user currently signed into this session.")
         if request.role is not None and str(request.role or "").strip().lower() != "admin":
@@ -1412,6 +1438,8 @@ def update_auth_user(username: str, request: AuthUserUpdateRequest, raw_request:
             role=request.role,
             groups=request.groups,
             enabled=request.enabled,
+            external_issuer=request.external_issuer,
+            external_subject=request.external_subject,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

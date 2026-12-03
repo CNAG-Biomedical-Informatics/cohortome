@@ -1,15 +1,24 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 
 function CreateUser({ actions }) {
+  const [source, setSource] = useState('local');
   return (
     <>
       <div>
         <div className="dataset-picker-title">
-          <span>Create local user</span>
+          <span>Create user</span>
         </div>
         <div className="query-grid query-grid-compact">
+          <div>
+            <label htmlFor="userCreateAuthSource">Account type</label>
+            <select id="userCreateAuthSource" value={source} onChange={(event) => setSource(event.target.value)}>
+              <option value="local">Local password</option>
+              <option value="oidc">Institutional sign-in (OIDC)</option>
+            </select>
+            {source === 'oidc' && <p className="section-note">After creating the account, link its issuer and subject in Institutional identity.</p>}
+          </div>
           <div>
             <label htmlFor="userCreateUsername">Username</label>
             <input id="userCreateUsername" type="text" placeholder="e.g. alice" />
@@ -24,7 +33,7 @@ function CreateUser({ actions }) {
           </div>
           <div>
             <label htmlFor="userCreatePassword">Password</label>
-            <input id="userCreatePassword" type="password" placeholder="Initial password" />
+            <input id="userCreatePassword" type="password" placeholder="Initial password" disabled={source === 'oidc'} />
           </div>
           <div>
             <label htmlFor="userCreateRole">Role</label>

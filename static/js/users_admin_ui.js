@@ -38,7 +38,7 @@ export function createUsersAdminUi(ctx) {
   }
 
   const usersView = usersListEl ? createUsersAdminView(usersListEl) : null;
-  function renderAuthUsersList(users) { usersView?.render(users); }
+  function renderAuthUsersList(users, mode) { usersView?.render(users, undefined, mode); }
 
   async function loadAuthUsers() {
     if (!usersListEl || !usersStatusEl) return;
@@ -68,7 +68,7 @@ export function createUsersAdminUi(ctx) {
       usersStatusEl.className = "query-status";
       usersStatusEl.textContent = `${users.length} user${users.length === 1 ? "" : "s"} configured.`;
       renderDatasetAdminList();
-      renderAuthUsersList(users);
+      renderAuthUsersList(users, payload.mode);
     } catch (error) {
       state.availableAuthUsers = [];
       renderDatasetAdminList();
@@ -97,6 +97,7 @@ export function createUsersAdminUi(ctx) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username,
+          auth_source: document.getElementById('userCreateAuthSource')?.value || 'local',
           password,
           display_name: displayName,
           email,
@@ -137,6 +138,8 @@ export function createUsersAdminUi(ctx) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           display_name: displayName,
+          external_issuer: card.querySelector('[data-auth-user-field="external_issuer"]')?.value?.trim() || '',
+          external_subject: card.querySelector('[data-auth-user-field="external_subject"]')?.value?.trim() || '',
           email,
           role,
           groups,

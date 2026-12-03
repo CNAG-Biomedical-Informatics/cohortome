@@ -39,7 +39,6 @@ def test_shared_draft_applies_once_across_patients_and_multimodal(page):
     page.route('**/cohort-builder/apply', apply)
     scoped_searches = setup_scoped_search(page)
     panel = _clinical_filter_panel(page)
-    initial_searches = len(page._clinical_patient_requests)
     panel.get_by_role('button', name='Add clinical filter', exact=True).click()
     panel.locator('[data-field-id="marker"]').click()
     panel.get_by_label('Operator', exact=True).select_option('gt')
@@ -48,7 +47,7 @@ def test_shared_draft_applies_once_across_patients_and_multimodal(page):
     expect(panel.locator('.cohort-scope-pending')).to_be_visible()
     expect(panel.locator('#patientMatchCount')).to_contain_text('3 of 3')
     assert not evaluations and not applications
-    assert len(page._clinical_patient_requests) == initial_searches
+    assert all(call['method'] == 'GET' for call in page._clinical_patient_requests)
     panel.screenshot(path='/tmp/cohortome-scope-patients.png')
     heading_geometry = '''panel => {
       const heading = panel.querySelector('.dashboard-view-heading');
@@ -114,7 +113,7 @@ def test_failed_scope_application_keeps_previous_membership(page):
     panel.locator('[data-scope-apply]').click()
     expect(panel.locator('.cohort-scope-message')).to_contain_text('temporarily unavailable')
     expect(panel.locator('#patientMatchCount')).to_contain_text('1 of 3')
-    expect(panel.locator('#patientOverviewMatches tbody')).to_contain_text('P1')
+    expect(panel.locator('#patientOverviewMatches tbody')).to_contain_text('P2')
     expect(panel.locator('#patientOverviewSearch')).to_have_value('P2')
     expect(panel.locator('#patientSaveCohort')).to_be_disabled()
     panel.locator('[data-scope-discard]').click()
@@ -154,7 +153,6 @@ def test_draft_ranges_are_local_and_discardable(page):
     page.route('**/cohort-builder/evaluate', lambda route: (requests.append(route.request.url), route.fulfill(json={})))
     page.route('**/cohort-builder/apply', lambda route: (requests.append(route.request.url), route.fulfill(json={})))
     panel = _clinical_filter_panel(page)
-    initial_searches = len(page._clinical_patient_requests)
     panel.get_by_role('button', name='Add clinical filter', exact=True).click()
     panel.locator('[data-field-id="marker"]').click()
     panel.get_by_label('Operator', exact=True).select_option('between')
@@ -180,9 +178,13 @@ def test_draft_ranges_are_local_and_discardable(page):
     panel.locator('[data-scope-clear]').click()
     expect(panel.locator('.clinical-filter-chip')).to_have_count(0)
     assert not requests
-    assert len(page._clinical_patient_requests) == initial_searches
+    assert all(call['method'] == 'GET' for call in page._clinical_patient_requests)
     page.set_viewport_size({'width':390, 'height':844})
-    assert panel.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    assert panel.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), panel.evaluate('''el => {
+      const box = el.getBoundingClientRect();
+      return [...el.querySelectorAll('*')].filter(n => n.getBoundingClientRect().right > box.right + 1)
+        .slice(0, 12).map(n => [n.tagName, n.id, n.className, n.getBoundingClientRect().width]);
+    }''')
 
 
 def test_stale_apply_retains_scope_and_offers_clinical_reload(page):
@@ -268,8 +270,8 @@ def test_failed_workspace_switch_preserves_applied_scope_and_draft(page):
     page.evaluate("() => window.__cohortomeLoadPatients({respectAdminGate:false, targetDatasetIds:['secondary']})")
     expect(panel.locator('#patientOverviewSearch')).to_have_value('P2')
     expect(panel.locator('.cohort-scope-pending')).to_be_visible()
-    expect(panel.locator('#patientMatchCount')).to_contain_text('1 patients in scope')
-    expect(panel.locator('#patientOverviewMatches tbody')).to_contain_text('P1')
+    expect(panel.locator('#patientMatchCount')).to_contain_text('1 of 3 patients in scope')
+    expect(panel.locator('#patientOverviewMatches tbody')).to_contain_text('P2')
     assert len(applications) == 1
     panel.locator('[data-scope-discard]').click()
     expect(panel.locator('#patientOverviewSearch')).to_have_value('P1')

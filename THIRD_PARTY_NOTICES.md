@@ -15,6 +15,8 @@ and reference data retain their own licences and copyright notices.
 
 ## Software components
 
+- Institutional sign-in uses Authlib and joserfc under BSD-3-Clause licences.
+  Their notices are retained with the packaged Python dependency licences.
 - The Patients and Multimodal views use React and React DOM under the MIT licence. Their bundled
   notices, including Scheduler, are in `static/js/react/LICENSES.txt`.
 - The optional local MCP connector uses the [Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk)

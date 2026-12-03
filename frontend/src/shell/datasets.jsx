@@ -71,8 +71,8 @@ export function DatasetsShell({ actions, datasets, current_dataset_id }) {
 export function DataManagementShell({ actions }) {
   return (
     <section id="dataTab" className="tab-panel">
-      <div className="controls dashboard-loader">
-        <h3>Data management</h3>
+      <div className="controls dashboard-loader admin-panel">
+        <header className="admin-panel-heading"><h3>Data management</h3></header>
         <button
           id="resourceAdd"
           onClick={actions.openResources}

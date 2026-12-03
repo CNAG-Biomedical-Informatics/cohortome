@@ -7,13 +7,12 @@ import json
 import os
 import secrets
 import smtplib
+import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib import error as urlerror
 from urllib import parse as urlparse
-from urllib import request as urlrequest
 
 from fastapi import HTTPException, Request
 
@@ -234,8 +233,8 @@ def _normalize_stored_user(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             if not password:
                 return None
             normalized.update(_hash_password(password))
-    else:
-        normalized["external_subject"] = str(item.get("external_subject") or "").strip()
+    normalized["external_subject"] = str(item.get("external_subject") or "").strip()
+    normalized["external_issuer"] = str(item.get("external_issuer") or "").strip()
     return normalized
 
 
@@ -303,6 +302,8 @@ def local_users(include_secrets: bool = False) -> List[Dict[str, Any]]:
                 "enabled": bool(item.get("enabled", True)),
                 "auth_source": item.get("auth_source") or "local",
                 "email": str(item.get("email") or ""),
+                "external_issuer": item.get("external_issuer", ""),
+                "external_subject": item.get("external_subject", ""),
             }
         )
     setattr(local_users, "_last_source", source)
@@ -349,21 +350,12 @@ def find_local_user_by_identifier(identifier: str) -> Optional[Dict[str, Any]]:
 
 def find_oidc_user(claims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     subject = str(claims.get("sub") or "").strip()
-    email = _normalize_email(claims.get("email"))
-    email_verified = claims.get("email_verified")
-    if email_verified is False:
+    issuer = str(claims.get("iss") or "")
+    if not subject or issuer != oidc_issuer():
         return None
-    for item in local_users(include_secrets=True):
-        external_subject = str(item.get("external_subject") or "").strip()
-        if subject and external_subject and hmac.compare_digest(external_subject, subject):
-            return item
-    if email:
-        email_lower = email.lower()
-        for item in local_users(include_secrets=True):
-            stored_email = _normalize_email(item.get("email")).lower()
-            if stored_email and stored_email == email_lower:
-                return item
-    return None
+    matches = [item for item in local_users(include_secrets=True)
+               if item.get('external_issuer') == issuer and item.get('external_subject') == subject]
+    return matches[0] if len(matches) == 1 and matches[0].get('enabled', True) else None
 
 
 def authenticate_local_user(username: str, password: str) -> Optional[Dict[str, Any]]:
@@ -442,9 +434,24 @@ def update_local_user(
     role: str | None = None,
     groups: List[str] | None = None,
     enabled: bool | None = None,
+    external_issuer: str | None = None,
+    external_subject: str | None = None,
 ) -> Dict[str, Any]:
     normalized_username = str(username or "").strip()
     users = local_users(include_secrets=True)
+    current = next((item for item in users if item['username'] == normalized_username), None)
+    if current is None:
+        raise ValueError('User not found.')
+    issuer = str(external_issuer if external_issuer is not None else current.get('external_issuer', '')).strip()
+    subject = str(external_subject if external_subject is not None else current.get('external_subject', '')).strip()
+    if bool(issuer) != bool(subject):
+        raise ValueError('Provide both OIDC issuer and subject, or clear both.')
+    if issuer:
+        from app.oidc import _url
+        _url(issuer)
+        if any(u['username'] != normalized_username and u.get('external_issuer') == issuer
+               and u.get('external_subject') == subject for u in users):
+            raise ValueError('This OIDC identity is already linked to another account.')
     updated: Dict[str, Any] | None = None
     for item in users:
         if str(item.get("username") or "") != normalized_username:
@@ -456,6 +463,8 @@ def update_local_user(
             item["display_name"] = str(display_name or normalized_username).strip() or normalized_username
         if email is not None:
             item["email"] = _normalize_email(email)
+        item['external_issuer'] = issuer
+        item['external_subject'] = subject
         item["role"] = next_role
         if groups is not None:
             item["groups"] = _normalize_groups(groups)
@@ -548,90 +557,23 @@ def _password_reset_url(request: Request, token: str) -> str:
     return f"{_password_reset_base_url(request)}/?password_reset_token={token}"
 
 
-def _http_json(
-    url: str,
-    *,
-    method: str = "GET",
-    data: Dict[str, str] | None = None,
-    headers: Dict[str, str] | None = None,
-) -> Dict[str, Any]:
-    body = None
-    request_headers = {"Accept": "application/json"}
-    request_headers.update(headers or {})
-    if data is not None:
-        body = urlparse.urlencode(data).encode("utf-8")
-        request_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
-    req = urlrequest.Request(url, data=body, headers=request_headers, method=method)
-    try:
-        with urlrequest.urlopen(req, timeout=15) as response:  # noqa: S310
-            payload = response.read().decode("utf-8")
-    except urlerror.URLError as exc:
-        raise ValueError(f"OIDC provider request failed: {exc}") from exc
-    try:
-        parsed = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise ValueError("OIDC provider returned invalid JSON.") from exc
-    if not isinstance(parsed, dict):
-        raise ValueError("OIDC provider returned an invalid payload.")
-    return parsed
-
-
 def oidc_discovery_document() -> Dict[str, Any]:
-    issuer = oidc_issuer()
-    if not issuer:
-        raise ValueError("COHORTOME_OIDC_ISSUER is required.")
-    return _http_json(f"{issuer}/.well-known/openid-configuration")
+    from app.oidc import discovery
+    return discovery()
 
 
-def oidc_authorization_url(state: str, nonce: str) -> str:
+def oidc_authorization_url(state: str, nonce: str, verifier: str) -> str:
     if not oidc_configured():
         raise ValueError("OIDC is not fully configured.")
-    discovery = oidc_discovery_document()
-    authorization_endpoint = str(discovery.get("authorization_endpoint") or "").strip()
-    if not authorization_endpoint:
-        raise ValueError("OIDC discovery document does not contain an authorization endpoint.")
-    params = {
-        "client_id": oidc_client_id(),
-        "redirect_uri": oidc_redirect_uri(),
-        "response_type": "code",
-        "scope": oidc_scopes(),
-        "state": state,
-        "nonce": nonce,
-    }
-    return f"{authorization_endpoint}?{urlparse.urlencode(params)}"
+    from app.oidc import authorization_url
+    return authorization_url(state, nonce, verifier)
 
 
-def oidc_userinfo_from_code(code: str) -> Dict[str, Any]:
+def oidc_userinfo_from_code(code: str, nonce: str, verifier: str) -> Dict[str, Any]:
     if not oidc_configured():
         raise ValueError("OIDC is not fully configured.")
-    discovery = oidc_discovery_document()
-    token_endpoint = str(discovery.get("token_endpoint") or "").strip()
-    userinfo_endpoint = str(discovery.get("userinfo_endpoint") or "").strip()
-    issuer = str(discovery.get("issuer") or "").strip().rstrip("/")
-    if oidc_issuer() and issuer and issuer != oidc_issuer():
-        raise ValueError("OIDC issuer mismatch.")
-    if not token_endpoint or not userinfo_endpoint:
-        raise ValueError("OIDC discovery document is missing token or userinfo endpoints.")
-    token_payload = _http_json(
-        token_endpoint,
-        method="POST",
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": oidc_redirect_uri(),
-        },
-        headers={
-            "Authorization": "Basic "
-            + base64.b64encode(f"{oidc_client_id()}:{oidc_client_secret()}".encode("utf-8")).decode("ascii")
-        },
-    )
-    access_token = str(token_payload.get("access_token") or "").strip()
-    if not access_token:
-        raise ValueError("OIDC token response did not include an access token.")
-    claims = _http_json(userinfo_endpoint, headers={"Authorization": f"Bearer {access_token}"})
-    if not str(claims.get("sub") or "").strip():
-        raise ValueError("OIDC userinfo response did not include a subject.")
-    return claims
+    from app.oidc import identity_from_code
+    return identity_from_code(code, nonce, verifier)
 
 
 def create_password_reset_token(username: str) -> str:
@@ -774,11 +716,21 @@ def session_user(request: Request) -> Optional[Dict[str, Any]]:
         return None
     if not bool(user.get("enabled", True)):
         return None
+    method = session.get('login_method') or 'local'
+    if method == 'oidc':
+        if (auth_mode() != 'oidc' or session.get('oidc_issuer') != oidc_issuer()
+                or session.get('oidc_client_id') != oidc_client_id()
+                or user.get('external_issuer') != session.get('oidc_issuer')
+                or user.get('external_subject') != session.get('oidc_subject')
+                or float(session.get('auth_expires_at') or 0) <= time.time()):
+            return None
+    elif auth_mode() == 'oidc' and not local_fallback_enabled():
+        return None
     return {
         "username": user["username"],
-        "role": str(session.get("role") or user.get("role") or "user"),
+        "role": str(user.get("role") or "user"),
         "display_name": str(session.get("display_name") or user.get("display_name") or user["username"]),
-        "groups": list(session.get("groups") or user.get("groups") or []),
+        "groups": list(user.get("groups") or []),
         "enabled": bool(user.get("enabled", True)),
         "auth_source": str(user.get("auth_source") or "local"),
         "login_method": str(session.get("login_method") or user.get("auth_source") or "local"),
